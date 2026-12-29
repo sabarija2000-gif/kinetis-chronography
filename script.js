@@ -13,6 +13,7 @@ const timeEl = document.getElementById("timeValue");
 const comboEl = document.getElementById("comboValue");
 const relayLabelEl = document.getElementById("relayLabel");
 const relayEl = document.getElementById("relayValue");
+const crankEl = document.getElementById("crankValue");
 const momentumWidgetEl = document.getElementById("momentumWidget");
 const momentumStatusEl = document.getElementById("momentumStatus");
 const momentumValueEl = document.getElementById("momentumValue");
@@ -71,6 +72,10 @@ const state = {
   beatTimer: 0,
   beatPulse: 0,
   syncFlash: 0,
+  crankActivations: 0,
+  crankAccum: 0,
+  surgeTimer: 0,
+  surgeRing: 0,
 };
 
 // Three independently operating relay mechanisms with distinct timing patterns
@@ -269,6 +274,7 @@ function updateHud() {
   comboEl.textContent = `x${state.combo}`;
   relayLabelEl.textContent = `L${currentLevel} Relays`;
   relayEl.textContent = `${state.relaySyncs}/${cfg.totalGoal}`;
+  crankEl.textContent = `${state.crankActivations % 3}/3`;
   const pct = Math.round(state.momentum);
   momentumValueEl.textContent = `${pct}%`;
   momentumFillEl.style.width = `${pct}%`;
@@ -378,6 +384,10 @@ function startGame(level = currentLevel) {
   state.beatTimer = 0;
   state.beatPulse = 1;
   state.syncFlash = 0;
+  state.crankActivations = 0;
+  state.crankAccum = 0;
+  state.surgeTimer = 0;
+  state.surgeRing = 0;
   resetRelays();
   chrono.crankAngle = -Math.PI / 2;
   chrono.crankVelocity = 0;
@@ -528,6 +538,30 @@ function update(dt) {
   }
   chrono.crankAngle += chrono.crankVelocity;
 
+  // Track full crank revolutions (2π rad) to trigger special mechanism every 3rd activation
+  state.crankAccum += Math.abs(chrono.crankVelocity);
+  if (state.crankAccum >= Math.PI * 2) {
+    state.crankAccum -= Math.PI * 2;
+    state.crankActivations += 1;
+
+    if (state.crankActivations % 3 === 0) {
+      // Special Mechanism: Aether Surge
+      state.surgeTimer = 3.0;
+      state.surgeRing = 1;
+      state.momentum = Math.min(100, state.momentum + 35);
+      state.score += 250 * state.combo;
+      spawnFloatingText(state.width / 2, state.height / 2 - 48, "AETHER SURGE!", "#4fd1c5");
+      playTone(440, 0.2, "triangle", 0.08, 880);
+      setTimeout(() => playTone(660, 0.28, "sine", 0.09, 1100), 90);
+    } else {
+      spawnFloatingText(state.width / 2, state.height / 2 - 36, `CRANK ${state.crankActivations % 3}/3`, "#f0cf85");
+      playTone(390, 0.09, "triangle", 0.06, 520);
+    }
+  }
+
+  state.surgeTimer = Math.max(0, state.surgeTimer - dt);
+  state.surgeRing = Math.max(0, state.surgeRing - dt * 1.4);
+
   // Primary sweep hand follows the crank (plus subtle drift with momentum)
   const handDrift = (0.35 + (state.momentum / 100) * 0.9) * dt;
   chrono.primaryHand += handDrift + chrono.crankVelocity * 0.65;
@@ -554,8 +588,9 @@ function update(dt) {
   const cy = state.height / 2;
 
   for (const r of relays) {
-    // Independent orbit movement
-    r.angle += r.orbitSpeed * dt;
+    // Independent orbit movement (slowed during Aether Surge)
+    const surgeSlow = state.surgeTimer > 0 ? 0.35 : 1;
+    r.angle += r.orbitSpeed * surgeSlow * dt;
 
     // Independent timing pattern clock
     r.timer += dt;
@@ -673,6 +708,15 @@ function drawBackgroundChronograph() {
     ctx.beginPath();
     ctx.arc(0, 0, maxR, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  // Aether Surge shockwave ring (triggered on every 3rd crank activation)
+  if (state.surgeRing > 0.01) {
+    ctx.strokeStyle = `rgba(240, 207, 133, ${state.surgeRing * 0.85})`;
+    ctx.lineWidth = 4 + state.surgeRing * 6;
+    ctx.beginPath();
+    ctx.arc(0, 0, maxR * (1.2 - state.surgeRing * 0.9), 0, Math.PI * 2);
+    ctx.stroke();
   }
 
   // Subtle concentric brass rings
