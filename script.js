@@ -1,0 +1,363 @@
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// UI elements
+const mainMenu = document.getElementById("mainMenu");
+const gameHud = document.getElementById("gameHud");
+const pauseScreen = document.getElementById("pauseScreen");
+const gameOverScreen = document.getElementById("gameOverScreen");
+const howToPanel = document.getElementById("howToPanel");
+
+const scoreEl = document.getElementById("scoreValue");
+const timeEl = document.getElementById("timeValue");
+const comboEl = document.getElementById("comboValue");
+const finalScoreEl = document.getElementById("finalScoreValue");
+
+const playBtn = document.getElementById("playBtn");
+const howToBtn = document.getElementById("howToBtn");
+const pauseBtn = document.getElementById("pauseBtn");
+const menuBtn = document.getElementById("menuBtn");
+const resumeBtn = document.getElementById("resumeBtn");
+const restartBtn = document.getElementById("restartBtn");
+const pauseMenuBtn = document.getElementById("pauseMenuBtn");
+const playAgainBtn = document.getElementById("playAgainBtn");
+const overMenuBtn = document.getElementById("overMenuBtn");
+
+// Game state
+const ROUND_DURATION = 60;
+const state = {
+  mode: "menu", // "menu" | "playing" | "paused" | "gameover"
+  width: window.innerWidth,
+  height: window.innerHeight,
+  score: 0,
+  combo: 1,
+  timeLeft: ROUND_DURATION,
+  elapsed: 0,
+  lastTimestamp: 0,
+};
+
+const player = {
+  x: 0,
+  y: 0,
+  radius: 16,
+  speed: 380,
+};
+
+const keys = new Set();
+const pointer = {
+  active: false,
+  x: 0,
+  y: 0,
+};
+
+let targets = [];
+let particles = [];
+
+// Canvas sizing with device pixel ratio
+function resizeCanvas() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  state.width = window.innerWidth;
+  state.height = window.innerHeight;
+  canvas.width = Math.floor(state.width * dpr);
+  canvas.height = Math.floor(state.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  if (state.mode === "menu") {
+    player.x = state.width / 2;
+    player.y = state.height / 2;
+  } else {
+    player.x = clamp(player.x, player.radius, state.width - player.radius);
+    player.y = clamp(player.y, player.radius, state.height - player.radius);
+  }
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+// Screen management
+function showScreen(mode) {
+  state.mode = mode;
+  mainMenu.classList.toggle("hidden", mode !== "menu");
+  gameHud.classList.toggle("hidden", mode !== "playing" && mode !== "paused");
+  pauseScreen.classList.toggle("hidden", mode !== "paused");
+  gameOverScreen.classList.toggle("hidden", mode !== "gameover");
+}
+
+function updateHud() {
+  scoreEl.textContent = String(state.score);
+  timeEl.textContent = String(Math.ceil(state.timeLeft));
+  comboEl.textContent = `x${state.combo}`;
+}
+
+function spawnTarget() {
+  const margin = 56;
+  const radius = 14 + Math.random() * 10;
+  targets.push({
+    x: margin + Math.random() * Math.max(80, state.width - margin * 2),
+    y: margin + 50 + Math.random() * Math.max(80, state.height - margin * 2 - 50),
+    radius,
+    pulse: Math.random() * Math.PI * 2,
+    value: Math.random() > 0.8 ? 25 : 10,
+  });
+}
+
+function spawnBurst(x, y, color) {
+  for (let i = 0; i < 12; i++) {
+    const angle = (Math.PI * 2 * i) / 12 + Math.random() * 0.3;
+    const speed = 70 + Math.random() * 140;
+    particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 0.45 + Math.random() * 0.25,
+      maxLife: 0.7,
+      radius: 2.5 + Math.random() * 2.5,
+      color,
+    });
+  }
+}
+
+function startGame() {
+  state.score = 0;
+  state.combo = 1;
+  state.timeLeft = ROUND_DURATION;
+  player.x = state.width / 2;
+  player.y = state.height / 2;
+  targets = [];
+  particles = [];
+  for (let i = 0; i < 4; i++) {
+    spawnTarget();
+  }
+  updateHud();
+  showScreen("playing");
+}
+
+function togglePause() {
+  if (state.mode === "playing") {
+    showScreen("paused");
+  } else if (state.mode === "paused") {
+    showScreen("playing");
+  }
+}
+
+// Update logic
+function update(dt) {
+  state.elapsed += dt;
+
+  // Update particles in all visible states
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.life -= dt;
+    if (p.life <= 0) {
+      particles.splice(i, 1);
+    }
+  }
+
+  if (state.mode !== "playing") {
+    return;
+  }
+
+  // Countdown timer
+  state.timeLeft -= dt;
+  if (state.timeLeft <= 0) {
+    state.timeLeft = 0;
+    finalScoreEl.textContent = String(state.score);
+    updateHud();
+    showScreen("gameover");
+    return;
+  }
+
+  // Keyboard movement
+  let dx = 0;
+  let dy = 0;
+  if (keys.has("ArrowUp") || keys.has("KeyW")) dy -= 1;
+  if (keys.has("ArrowDown") || keys.has("KeyS")) dy += 1;
+  if (keys.has("ArrowLeft") || keys.has("KeyA")) dx -= 1;
+  if (keys.has("ArrowRight") || keys.has("KeyD")) dx += 1;
+
+  if (dx !== 0 || dy !== 0) {
+    pointer.active = false;
+    const len = Math.hypot(dx, dy);
+    player.x += (dx / len) * player.speed * dt;
+    player.y += (dy / len) * player.speed * dt;
+  } else if (pointer.active) {
+    const lerp = Math.min(1, dt * 12);
+    player.x += (pointer.x - player.x) * lerp;
+    player.y += (pointer.y - player.y) * lerp;
+  }
+
+  player.x = clamp(player.x, player.radius, state.width - player.radius);
+  player.y = clamp(player.y, player.radius, state.height - player.radius);
+
+  // Target updates & collision detection
+  for (let i = targets.length - 1; i >= 0; i--) {
+    const t = targets[i];
+    t.pulse += dt * 4;
+    const dist = Math.hypot(player.x - t.x, player.y - t.y);
+    if (dist < player.radius + t.radius) {
+      state.score += t.value * state.combo;
+      state.combo = Math.min(8, state.combo + 1);
+      spawnBurst(t.x, t.y, t.value > 10 ? "#f59e0b" : "#38bdf8");
+      targets.splice(i, 1);
+      spawnTarget();
+    }
+  }
+
+  updateHud();
+}
+
+// Rendering
+function drawBackgroundChronograph() {
+  const cx = state.width / 2;
+  const cy = state.height / 2;
+  const maxR = Math.min(state.width, state.height) * 0.42;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Subtle concentric rings
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
+  ctx.lineWidth = 1;
+  for (let i = 1; i <= 3; i++) {
+    ctx.beginPath();
+    ctx.arc(0, 0, (maxR * i) / 3, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Rotating kinetic arcs
+  ctx.lineCap = "round";
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.28)";
+  const angle1 = state.elapsed * 0.45;
+  ctx.beginPath();
+  ctx.arc(0, 0, maxR * 0.85, angle1, angle1 + Math.PI * 0.55);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(245, 158, 11, 0.22)";
+  const angle2 = -state.elapsed * 0.3;
+  ctx.beginPath();
+  ctx.arc(0, 0, maxR * 0.6, angle2, angle2 + Math.PI * 0.4);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function render() {
+  ctx.fillStyle = "#0b0f17";
+  ctx.fillRect(0, 0, state.width, state.height);
+
+  drawBackgroundChronograph();
+
+  // Particles
+  for (const p of particles) {
+    const alpha = Math.max(0, p.life / p.maxLife);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  if (state.mode === "menu") {
+    return;
+  }
+
+  // Targets
+  for (const t of targets) {
+    const pulseOffset = Math.sin(t.pulse) * 3;
+    const isBonus = t.value > 10;
+    const color = isBonus ? "#f59e0b" : "#38bdf8";
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, t.radius + pulseOffset, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = isBonus ? "rgba(245, 158, 11, 0.22)" : "rgba(56, 189, 248, 0.22)";
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, t.radius * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Player orb
+  ctx.fillStyle = "rgba(56, 189, 248, 0.2)";
+  ctx.beginPath();
+  ctx.arc(player.x, player.y, player.radius + 7, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.beginPath();
+  ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+}
+
+function gameLoop(timestamp) {
+  if (!state.lastTimestamp) {
+    state.lastTimestamp = timestamp;
+  }
+  const dt = Math.min(0.05, (timestamp - state.lastTimestamp) / 1000);
+  state.lastTimestamp = timestamp;
+
+  update(dt);
+  render();
+
+  requestAnimationFrame(gameLoop);
+}
+
+// Event listeners
+window.addEventListener("resize", resizeCanvas);
+
+window.addEventListener("keydown", (event) => {
+  keys.add(event.code);
+  if (event.code === "Escape" || event.code === "KeyP") {
+    togglePause();
+  }
+});
+
+window.addEventListener("keyup", (event) => {
+  keys.delete(event.code);
+});
+
+canvas.addEventListener("pointermove", (event) => {
+  if (state.mode !== "playing") return;
+  pointer.active = true;
+  pointer.x = event.clientX;
+  pointer.y = event.clientY;
+});
+
+canvas.addEventListener("pointerdown", (event) => {
+  if (state.mode !== "playing") return;
+  pointer.active = true;
+  pointer.x = event.clientX;
+  pointer.y = event.clientY;
+});
+
+playBtn.addEventListener("click", startGame);
+playAgainBtn.addEventListener("click", startGame);
+restartBtn.addEventListener("click", startGame);
+pauseBtn.addEventListener("click", togglePause);
+resumeBtn.addEventListener("click", togglePause);
+
+howToBtn.addEventListener("click", () => {
+  howToPanel.classList.toggle("hidden");
+});
+
+const goToMenu = () => showScreen("menu");
+menuBtn.addEventListener("click", goToMenu);
+pauseMenuBtn.addEventListener("click", goToMenu);
+overMenuBtn.addEventListener("click", goToMenu);
+
+// Boot
+resizeCanvas();
+showScreen("menu");
+requestAnimationFrame(gameLoop);
