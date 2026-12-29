@@ -46,6 +46,15 @@ const player = {
   speed: 380,
 };
 
+// Crank & Split-Seconds Chronograph Hands
+const chrono = {
+  crankAngle: -Math.PI / 2,
+  crankVelocity: 0,
+  primaryHand: -Math.PI / 2,
+  splitHand: -Math.PI / 2,
+  splitFrozen: false,
+};
+
 const keys = new Set();
 const pointer = {
   active: false,
@@ -130,6 +139,11 @@ function startGame() {
   state.combo = 1;
   state.momentum = 0;
   state.timeLeft = ROUND_DURATION;
+  chrono.crankAngle = -Math.PI / 2;
+  chrono.crankVelocity = 0;
+  chrono.primaryHand = -Math.PI / 2;
+  chrono.splitHand = -Math.PI / 2;
+  chrono.splitFrozen = false;
   player.x = state.width / 2;
   player.y = state.height / 2;
   targets = [];
@@ -139,6 +153,15 @@ function startGame() {
   }
   updateHud();
   showScreen("playing");
+}
+
+function toggleSplitHand() {
+  if (state.mode !== "playing") return;
+  chrono.splitFrozen = !chrono.splitFrozen;
+  if (!chrono.splitFrozen) {
+    // Snap split hand back to primary hand
+    chrono.splitHand = chrono.primaryHand;
+  }
 }
 
 function togglePause() {
@@ -199,6 +222,31 @@ function update(dt) {
 
   player.x = clamp(player.x, player.radius, state.width - player.radius);
   player.y = clamp(player.y, player.radius, state.height - player.radius);
+
+  // Crank rotation via Q/E keys
+  const crankAccel = 3.2;
+  if (keys.has("KeyQ")) {
+    chrono.crankVelocity -= crankAccel * dt;
+  } else if (keys.has("KeyE")) {
+    chrono.crankVelocity += crankAccel * dt;
+  } else {
+    chrono.crankVelocity *= Math.pow(0.08, dt);
+  }
+  chrono.crankAngle += chrono.crankVelocity;
+
+  // Primary sweep hand follows the crank (plus subtle drift with momentum)
+  const handDrift = (0.35 + (state.momentum / 100) * 0.9) * dt;
+  chrono.primaryHand += handDrift + chrono.crankVelocity * 0.65;
+
+  // Split hand tracks primary unless frozen by player
+  if (!chrono.splitFrozen) {
+    chrono.splitHand = chrono.primaryHand;
+  }
+
+  // Cranking actively adds a gentle trickle of momentum
+  if (Math.abs(chrono.crankVelocity) > 0.015) {
+    state.momentum = Math.min(100, state.momentum + Math.abs(chrono.crankVelocity) * 18);
+  }
 
   // Slowly decay momentum when idle; reset combo if empty
   state.momentum = Math.max(0, state.momentum - dt * 11);
@@ -305,6 +353,61 @@ function drawBackgroundChronograph() {
   ctx.arc(0, 0, maxR * 0.62, angle2, angle2 + Math.PI * 0.42);
   ctx.stroke();
 
+  // Split Hand (aether-teal rattrapante hand)
+  ctx.save();
+  ctx.rotate(chrono.splitHand);
+  ctx.strokeStyle = chrono.splitFrozen ? "#4fd1c5" : "rgba(79, 209, 197, 0.55)";
+  ctx.lineWidth = chrono.splitFrozen ? 3 : 2;
+  ctx.beginPath();
+  ctx.moveTo(-maxR * 0.14, 0);
+  ctx.lineTo(maxR * 0.84, 0);
+  ctx.stroke();
+  ctx.fillStyle = "#4fd1c5";
+  ctx.beginPath();
+  ctx.arc(maxR * 0.72, 0, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Primary Sweep Hand (gilded brass)
+  ctx.save();
+  ctx.rotate(chrono.primaryHand);
+  ctx.strokeStyle = "#f0cf85";
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.moveTo(-maxR * 0.18, 0);
+  ctx.lineTo(maxR * 0.88, 0);
+  ctx.stroke();
+  ctx.fillStyle = "#f0cf85";
+  ctx.beginPath();
+  ctx.arc(maxR * 0.88, 0, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Brass Crank Handle on the dial ring
+  const crankR = maxR * 0.52;
+  const kx = Math.cos(chrono.crankAngle) * crankR;
+  const ky = Math.sin(chrono.crankAngle) * crankR;
+  ctx.strokeStyle = "rgba(201, 151, 66, 0.85)";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(kx, ky);
+  ctx.stroke();
+
+  ctx.fillStyle = "#c99742";
+  ctx.strokeStyle = "#f0cf85";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(kx, ky, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Center pivot cap
+  ctx.fillStyle = "#f0cf85";
+  ctx.beginPath();
+  ctx.arc(0, 0, 6, 0, Math.PI * 2);
+  ctx.fill();
+
   ctx.restore();
 }
 
@@ -393,6 +496,9 @@ window.addEventListener("keydown", (event) => {
   keys.add(event.code);
   if (event.code === "Escape" || event.code === "KeyP") {
     togglePause();
+  } else if (event.code === "Space") {
+    event.preventDefault();
+    toggleSplitHand();
   }
 });
 
@@ -405,14 +511,37 @@ canvas.addEventListener("pointermove", (event) => {
   pointer.active = true;
   pointer.x = event.clientX;
   pointer.y = event.clientY;
+  // Rotate crank toward the pointer angle relative to the dial center
+  const targetAngle = Math.atan2(event.clientY - state.height / 2, event.clientX - state.width / 2);
+  let diff = targetAngle - chrono.crankAngle;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  chrono.crankVelocity = diff * 0.18;
 });
 
 canvas.addEventListener("pointerdown", (event) => {
   if (state.mode !== "playing") return;
+  if (event.button === 2) {
+    toggleSplitHand();
+    return;
+  }
   pointer.active = true;
   pointer.x = event.clientX;
   pointer.y = event.clientY;
 });
+
+canvas.addEventListener("contextmenu", (event) => {
+  event.preventDefault();
+});
+
+canvas.addEventListener(
+  "wheel",
+  (event) => {
+    if (state.mode !== "playing") return;
+    chrono.crankVelocity += Math.sign(event.deltaY) * 0.16;
+  },
+  { passive: true }
+);
 
 playBtn.addEventListener("click", startGame);
 playAgainBtn.addEventListener("click", startGame);
