@@ -87,6 +87,9 @@ const relays = [
     ringScale: 0.5,
     angle: -Math.PI / 2,
     orbitSpeed: 0.35,
+    orbitDir: 1,
+    beltPhase: 0,
+    reverseFlash: 0,
     radius: 20,
     pattern: [0.6], // Steady escapement
     stepIndex: 0,
@@ -101,7 +104,10 @@ const relays = [
     fill: "rgba(240, 207, 133, 0.22)",
     ringScale: 0.7,
     angle: Math.PI / 4,
-    orbitSpeed: -0.48,
+    orbitSpeed: 0.48,
+    orbitDir: -1,
+    beltPhase: 0,
+    reverseFlash: 0,
     radius: 20,
     pattern: [0.45, 0.9], // Syncopated swing
     stepIndex: 0,
@@ -117,6 +123,9 @@ const relays = [
     ringScale: 0.86,
     angle: Math.PI,
     orbitSpeed: 0.62,
+    orbitDir: 1,
+    beltPhase: 0,
+    reverseFlash: 0,
     radius: 19,
     pattern: [0.35, 0.35, 0.7], // Triplet cascade
     stepIndex: 0,
@@ -322,7 +331,8 @@ function endLevel(won) {
 
 function resetRelays() {
   const cfg = LEVELS[currentLevel];
-  const baseSpeeds = [0.35, -0.48, 0.62];
+  const baseSpeeds = [0.35, 0.48, 0.62];
+  const baseDirs = [1, -1, 1];
   const basePatterns = [
     [0.6],
     [0.45, 0.9],
@@ -332,6 +342,9 @@ function resetRelays() {
   relays.forEach((r, idx) => {
     r.angle = -Math.PI / 2 + (idx * Math.PI * 2) / relays.length;
     r.orbitSpeed = baseSpeeds[idx] * cfg.speedScale;
+    r.orbitDir = baseDirs[idx];
+    r.beltPhase = 0;
+    r.reverseFlash = 0;
     r.pattern = basePatterns[idx].map((step) => step * cfg.patternScale);
     r.stepIndex = 0;
     r.timer = 0;
@@ -339,6 +352,16 @@ function resetRelays() {
     r.syncs = 0;
     r.goal = cfg.goalPerRelay;
   });
+}
+
+function reverseAdjacentConveyors(index) {
+  const neighbors = [index - 1, index + 1];
+  for (const nIdx of neighbors) {
+    if (nIdx >= 0 && nIdx < relays.length) {
+      relays[nIdx].orbitDir *= -1;
+      relays[nIdx].reverseFlash = 1;
+    }
+  }
 }
 
 function spawnTarget() {
@@ -587,10 +610,14 @@ function update(dt) {
   const cx = state.width / 2;
   const cy = state.height / 2;
 
-  for (const r of relays) {
+  for (let i = 0; i < relays.length; i++) {
+    const r = relays[i];
     // Independent orbit movement (slowed during Aether Surge)
     const surgeSlow = state.surgeTimer > 0 ? 0.35 : 1;
-    r.angle += r.orbitSpeed * surgeSlow * dt;
+    const stepDelta = r.orbitSpeed * r.orbitDir * surgeSlow * dt;
+    r.angle += stepDelta;
+    r.beltPhase += stepDelta * 1.4;
+    r.reverseFlash = Math.max(0, r.reverseFlash - dt * 2.2);
 
     // Independent timing pattern clock
     r.timer += dt;
@@ -621,8 +648,11 @@ function update(dt) {
       spawnFloatingText(rx, ry - 26, `${timing.label}!`, timing.color);
       playTimingFeedback(timing.label);
 
+      // Reverse adjacent conveyor tracks on sync
+      reverseAdjacentConveyors(i);
+
       // Jump relay along its ring after a successful sync
-      r.angle += Math.PI * 0.85;
+      r.angle += Math.PI * 0.85 * r.orbitDir;
 
       // Level Win Condition
       if (state.relaySyncs >= LEVELS[currentLevel].totalGoal) {
@@ -853,16 +883,46 @@ function render() {
 
   for (const r of relays) {
     const isComplete = r.syncs >= r.goal;
-    const rx = cx + Math.cos(r.angle) * (maxR * r.ringScale);
-    const ry = cy + Math.sin(r.angle) * (maxR * r.ringScale);
+    const trackR = maxR * r.ringScale;
+    const rx = cx + Math.cos(r.angle) * trackR;
+    const ry = cy + Math.sin(r.angle) * trackR;
     const beatGlow = isComplete ? 0 : r.pulse * 9;
 
-    // Subtle orbit track for this relay
-    ctx.strokeStyle = isComplete ? "rgba(148, 163, 184, 0.08)" : `${r.color}22`;
-    ctx.lineWidth = 1;
+    // Animated conveyor orbit track with reversal flash
+    ctx.strokeStyle =
+      r.reverseFlash > 0.05
+        ? `rgba(240, 207, 133, ${0.3 + r.reverseFlash * 0.65})`
+        : isComplete
+          ? "rgba(148, 163, 184, 0.08)"
+          : `${r.color}30`;
+    ctx.lineWidth = r.reverseFlash > 0.05 ? 3 : 1.5;
     ctx.beginPath();
-    ctx.arc(cx, cy, maxR * r.ringScale, 0, Math.PI * 2);
+    ctx.arc(cx, cy, trackR, 0, Math.PI * 2);
     ctx.stroke();
+
+    // Moving directional chevrons along the conveyor track
+    const chevronCount = 12;
+    ctx.strokeStyle =
+      r.reverseFlash > 0.05
+        ? "#f0cf85"
+        : isComplete
+          ? "rgba(148, 163, 184, 0.14)"
+          : `${r.color}66`;
+    ctx.lineWidth = r.reverseFlash > 0.05 ? 2.2 : 1.5;
+    for (let c = 0; c < chevronCount; c++) {
+      const a = r.beltPhase + (c * Math.PI * 2) / chevronCount;
+      const x = cx + Math.cos(a) * trackR;
+      const y = cy + Math.sin(a) * trackR;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(a + (r.orbitDir > 0 ? Math.PI / 2 : -Math.PI / 2));
+      ctx.beginPath();
+      ctx.moveTo(-4, -4);
+      ctx.lineTo(4, 0);
+      ctx.lineTo(-4, 4);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Relay ring & pulse
     ctx.globalAlpha = isComplete ? 0.45 : 1;
