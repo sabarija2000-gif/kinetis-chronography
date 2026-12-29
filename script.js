@@ -31,7 +31,7 @@ const overMenuBtn = document.getElementById("overMenuBtn");
 
 // Game state
 const ROUND_DURATION = 60;
-const LEVEL_1_GOAL = 5;
+const RELAY_GOAL_TOTAL = 6;
 const MASTER_BPM = 100;
 const BEAT_INTERVAL = 60 / MASTER_BPM;
 
@@ -51,11 +51,54 @@ const state = {
   syncFlash: 0,
 };
 
-// First Relay node on the chronograph dial
-const relay = {
-  angle: 0,
-  radius: 22,
-};
+// Three independently operating relay mechanisms with distinct timing patterns
+const relays = [
+  {
+    id: "R1",
+    color: "#4fd1c5",
+    fill: "rgba(79, 209, 197, 0.22)",
+    ringScale: 0.5,
+    angle: -Math.PI / 2,
+    orbitSpeed: 0.35,
+    radius: 20,
+    pattern: [0.6], // Steady escapement
+    stepIndex: 0,
+    timer: 0,
+    pulse: 0,
+    syncs: 0,
+    goal: 2,
+  },
+  {
+    id: "R2",
+    color: "#f0cf85",
+    fill: "rgba(240, 207, 133, 0.22)",
+    ringScale: 0.7,
+    angle: Math.PI / 4,
+    orbitSpeed: -0.48,
+    radius: 20,
+    pattern: [0.45, 0.9], // Syncopated swing
+    stepIndex: 0,
+    timer: 0,
+    pulse: 0,
+    syncs: 0,
+    goal: 2,
+  },
+  {
+    id: "R3",
+    color: "#e07a3f",
+    fill: "rgba(224, 122, 63, 0.24)",
+    ringScale: 0.86,
+    angle: Math.PI,
+    orbitSpeed: 0.62,
+    radius: 19,
+    pattern: [0.35, 0.35, 0.7], // Triplet cascade
+    stepIndex: 0,
+    timer: 0,
+    pulse: 0,
+    syncs: 0,
+    goal: 2,
+  },
+];
 
 const player = {
   x: 0,
@@ -118,7 +161,7 @@ function updateHud() {
   scoreEl.textContent = String(state.score);
   timeEl.textContent = String(Math.ceil(state.timeLeft));
   comboEl.textContent = `x${state.combo}`;
-  relayEl.textContent = `${state.relaySyncs}/${LEVEL_1_GOAL}`;
+  relayEl.textContent = `${state.relaySyncs}/${RELAY_GOAL_TOTAL}`;
   const pct = Math.round(state.momentum);
   momentumValueEl.textContent = `${pct}%`;
   momentumFillEl.style.width = `${pct}%`;
@@ -127,20 +170,26 @@ function updateHud() {
 function endLevel(won) {
   finalScoreEl.textContent = String(state.score);
   if (won) {
-    resultEyebrowEl.textContent = "Level 1 Complete";
-    resultTitleEl.textContent = "Relay Synchronized";
-    resultMessageEl.textContent = "Master beat locked in across all 5 relay pulses.";
+    resultEyebrowEl.textContent = "All Relays Locked";
+    resultTitleEl.textContent = "Level 1 Complete";
+    resultMessageEl.textContent = "All three relay mechanisms synchronized to the master beat.";
   } else {
     resultEyebrowEl.textContent = "Chronograph Expired";
     resultTitleEl.textContent = "Level 1 Failed";
-    resultMessageEl.textContent = `Only ${state.relaySyncs}/${LEVEL_1_GOAL} relay pulses synchronized in time.`;
+    resultMessageEl.textContent = `Only ${state.relaySyncs}/${RELAY_GOAL_TOTAL} relay pulses synchronized in time.`;
   }
   updateHud();
   showScreen("gameover");
 }
 
-function moveRelay() {
-  relay.angle = Math.random() * Math.PI * 2;
+function resetRelays() {
+  relays.forEach((r, idx) => {
+    r.angle = -Math.PI / 2 + (idx * Math.PI * 2) / relays.length;
+    r.stepIndex = 0;
+    r.timer = 0;
+    r.pulse = 1;
+    r.syncs = 0;
+  });
 }
 
 function spawnTarget() {
@@ -181,7 +230,7 @@ function startGame() {
   state.beatTimer = 0;
   state.beatPulse = 1;
   state.syncFlash = 0;
-  moveRelay();
+  resetRelays();
   chrono.crankAngle = -Math.PI / 2;
   chrono.crankVelocity = 0;
   chrono.primaryHand = -Math.PI / 2;
@@ -304,26 +353,51 @@ function update(dt) {
     state.combo = 1;
   }
 
-  // First Relay collision & Master Beat sync check
+  // Three independently operating relays with distinct timing patterns
   const maxR = Math.min(state.width, state.height) * 0.42;
-  const rx = state.width / 2 + Math.cos(relay.angle) * (maxR * 0.72);
-  const ry = state.height / 2 + Math.sin(relay.angle) * (maxR * 0.72);
-  const distToRelay = Math.hypot(player.x - rx, player.y - ry);
-  if (distToRelay < player.radius + relay.radius) {
-    const onBeat = state.beatPulse > 0.25;
-    state.relaySyncs += 1;
-    state.score += (onBeat ? 150 : 75) * state.combo;
-    state.momentum = Math.min(100, state.momentum + (onBeat ? 30 : 18));
-    state.combo = Math.min(8, state.combo + 1);
-    state.syncFlash = 1;
-    spawnBurst(rx, ry, onBeat ? "#4fd1c5" : "#f0cf85");
+  const cx = state.width / 2;
+  const cy = state.height / 2;
 
-    // Level 1 Win Condition
-    if (state.relaySyncs >= LEVEL_1_GOAL) {
-      endLevel(true);
-      return;
+  for (const r of relays) {
+    // Independent orbit movement
+    r.angle += r.orbitSpeed * dt;
+
+    // Independent timing pattern clock
+    r.timer += dt;
+    const interval = r.pattern[r.stepIndex];
+    if (r.timer >= interval) {
+      r.timer -= interval;
+      r.stepIndex = (r.stepIndex + 1) % r.pattern.length;
+      r.pulse = 1;
     }
-    moveRelay();
+    r.pulse = Math.max(0, r.pulse - dt * 2.8);
+
+    // Check player collision only while relay still needs syncs
+    if (r.syncs >= r.goal) continue;
+
+    const rx = cx + Math.cos(r.angle) * (maxR * r.ringScale);
+    const ry = cy + Math.sin(r.angle) * (maxR * r.ringScale);
+    const distToRelay = Math.hypot(player.x - rx, player.y - ry);
+
+    if (distToRelay < player.radius + r.radius) {
+      const onBeat = r.pulse > 0.28 || state.beatPulse > 0.28;
+      r.syncs += 1;
+      state.relaySyncs += 1;
+      state.score += (onBeat ? 150 : 75) * state.combo;
+      state.momentum = Math.min(100, state.momentum + (onBeat ? 26 : 16));
+      state.combo = Math.min(8, state.combo + 1);
+      state.syncFlash = 1;
+      spawnBurst(rx, ry, r.color);
+
+      // Jump relay along its ring after a successful sync
+      r.angle += Math.PI * 0.85;
+
+      // Level 1 Win Condition
+      if (state.relaySyncs >= RELAY_GOAL_TOTAL) {
+        endLevel(true);
+        return;
+      }
+    }
   }
 
   // Target updates & collision detection
@@ -531,28 +605,44 @@ function render() {
     return;
   }
 
-  // Draw First Relay node on the chronograph ring
+  // Draw three independently operating relay mechanisms
   const maxR = Math.min(state.width, state.height) * 0.42;
-  const rx = state.width / 2 + Math.cos(relay.angle) * (maxR * 0.72);
-  const ry = state.height / 2 + Math.sin(relay.angle) * (maxR * 0.72);
-  const beatGlow = state.beatPulse * 8;
+  const cx = state.width / 2;
+  const cy = state.height / 2;
 
-  ctx.strokeStyle = "#4fd1c5";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(rx, ry, relay.radius + beatGlow, 0, Math.PI * 2);
-  ctx.stroke();
+  for (const r of relays) {
+    const isComplete = r.syncs >= r.goal;
+    const rx = cx + Math.cos(r.angle) * (maxR * r.ringScale);
+    const ry = cy + Math.sin(r.angle) * (maxR * r.ringScale);
+    const beatGlow = isComplete ? 0 : r.pulse * 9;
 
-  ctx.fillStyle = "rgba(79, 209, 197, 0.22)";
-  ctx.beginPath();
-  ctx.arc(rx, ry, relay.radius * 0.7, 0, Math.PI * 2);
-  ctx.fill();
+    // Subtle orbit track for this relay
+    ctx.strokeStyle = isComplete ? "rgba(148, 163, 184, 0.08)" : `${r.color}22`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, maxR * r.ringScale, 0, Math.PI * 2);
+    ctx.stroke();
 
-  ctx.fillStyle = "#f3e6cf";
-  ctx.font = "bold 11px system-ui, sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText("R1", rx, ry);
+    // Relay ring & pulse
+    ctx.globalAlpha = isComplete ? 0.45 : 1;
+    ctx.strokeStyle = r.color;
+    ctx.lineWidth = isComplete ? 2 : 3;
+    ctx.beginPath();
+    ctx.arc(rx, ry, r.radius + beatGlow, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = r.fill;
+    ctx.beginPath();
+    ctx.arc(rx, ry, r.radius * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#f3e6cf";
+    ctx.font = "bold 11px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(isComplete ? "OK" : r.id, rx, ry);
+    ctx.globalAlpha = 1;
+  }
 
   // Targets
   for (const t of targets) {
