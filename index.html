@@ -3,29 +3,35 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kinetic Chronograph</title>
+  <title>Kinetic Chronograph — Steampunk Edition</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div id="app">
     <canvas id="gameCanvas" aria-label="Game Canvas"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
 
     <!-- Main Menu Screen -->
     <section id="mainMenu" class="screen overlay active">
-      <div class="menu-card">
-        <p class="eyebrow">Canvas Game Setup</p>
+      <div class="menu-card brass-panel">
+        <span class="rivet rivet-tl" aria-hidden="true"></span>
+        <span class="rivet rivet-tr" aria-hidden="true"></span>
+        <span class="rivet rivet-bl" aria-hidden="true"></span>
+        <span class="rivet rivet-br" aria-hidden="true"></span>
+
+        <p class="eyebrow">Aetherworks Instrument No. IV</p>
         <h1 class="title">Kinetic <span>Chronograph</span></h1>
-        <p class="subtitle">Move with <strong>WASD / Arrow Keys</strong> or your mouse to intercept pulsing nodes before time runs out.</p>
+        <p class="subtitle">Steer with <strong>WASD / Arrow Keys</strong> or your pointer to strike brass nodes, build <strong>Momentum</strong>, and outrun the escapement.</p>
 
         <div class="menu-actions">
-          <button id="playBtn" class="btn btn-primary" type="button">Play Game</button>
-          <button id="howToBtn" class="btn btn-secondary" type="button">How to Play</button>
+          <button id="playBtn" class="btn btn-primary" type="button">Engage Clockwork</button>
+          <button id="howToBtn" class="btn btn-secondary" type="button">Field Manual</button>
         </div>
 
         <div id="howToPanel" class="info-panel hidden">
           <ul>
             <li><strong>Controls:</strong> WASD, Arrow Keys, or move/drag with pointer.</li>
-            <li><strong>Objective:</strong> Collect glowing rings to build score and combo.</li>
+            <li><strong>Momentum:</strong> Collect nodes rapidly to pressurize the Momentum Meter and raise your combo.</li>
             <li><strong>Pause:</strong> Press <kbd>Esc</kbd> or <kbd>P</kbd> during gameplay.</li>
           </ul>
         </div>
@@ -35,17 +41,28 @@
     <!-- In-Game HUD -->
     <header id="gameHud" class="hud hidden">
       <div class="hud-group">
-        <div class="stat">
+        <div class="stat brass-gauge">
           <span class="stat-label">Score</span>
           <span id="scoreValue" class="stat-value">0</span>
         </div>
-        <div class="stat">
-          <span class="stat-label">Time</span>
+        <div class="stat brass-gauge">
+          <span class="stat-label">Chrono</span>
           <span id="timeValue" class="stat-value">60</span>
         </div>
-        <div class="stat">
+        <div class="stat brass-gauge">
           <span class="stat-label">Combo</span>
           <span id="comboValue" class="stat-value">x1</span>
+        </div>
+      </div>
+
+      <div class="momentum-widget brass-gauge" aria-label="Momentum Meter">
+        <div class="momentum-header">
+          <span class="stat-label">Momentum</span>
+          <span id="momentumValue" class="momentum-pct">0%</span>
+        </div>
+        <div class="momentum-track">
+          <div id="momentumFill" class="momentum-fill"></div>
+          <div class="momentum-ticks" aria-hidden="true"></div>
         </div>
       </div>
 
@@ -57,7 +74,12 @@
 
     <!-- Pause Overlay -->
     <section id="pauseScreen" class="screen overlay hidden">
-      <div class="menu-card compact">
+      <div class="menu-card compact brass-panel">
+        <span class="rivet rivet-tl" aria-hidden="true"></span>
+        <span class="rivet rivet-tr" aria-hidden="true"></span>
+        <span class="rivet rivet-bl" aria-hidden="true"></span>
+        <span class="rivet rivet-br" aria-hidden="true"></span>
+        <p class="eyebrow">Escapement Halted</p>
         <h2 class="overlay-title">Paused</h2>
         <div class="menu-actions">
           <button id="resumeBtn" class="btn btn-primary" type="button">Resume</button>
@@ -69,12 +91,16 @@
 
     <!-- Game Over Overlay -->
     <section id="gameOverScreen" class="screen overlay hidden">
-      <div class="menu-card compact">
-        <p class="eyebrow">Run Complete</p>
-        <h2 class="overlay-title">Final Score</h2>
+      <div class="menu-card compact brass-panel">
+        <span class="rivet rivet-tl" aria-hidden="true"></span>
+        <span class="rivet rivet-tr" aria-hidden="true"></span>
+        <span class="rivet rivet-bl" aria-hidden="true"></span>
+        <span class="rivet rivet-br" aria-hidden="true"></span>
+        <p class="eyebrow">Chronograph Expired</p>
+        <h2 class="overlay-title">Final Reading</h2>
         <p id="finalScoreValue" class="final-score">0</p>
         <div class="menu-actions">
-          <button id="playAgainBtn" class="btn btn-primary" type="button">Play Again</button>
+          <button id="playAgainBtn" class="btn btn-primary" type="button">Wind Again</button>
           <button id="overMenuBtn" class="btn btn-secondary" type="button">Main Menu</button>
         </div>
       </div>

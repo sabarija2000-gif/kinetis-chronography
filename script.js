@@ -11,6 +11,8 @@ const howToPanel = document.getElementById("howToPanel");
 const scoreEl = document.getElementById("scoreValue");
 const timeEl = document.getElementById("timeValue");
 const comboEl = document.getElementById("comboValue");
+const momentumValueEl = document.getElementById("momentumValue");
+const momentumFillEl = document.getElementById("momentumFill");
 const finalScoreEl = document.getElementById("finalScoreValue");
 
 const playBtn = document.getElementById("playBtn");
@@ -31,6 +33,7 @@ const state = {
   height: window.innerHeight,
   score: 0,
   combo: 1,
+  momentum: 0, // 0 to 100
   timeLeft: ROUND_DURATION,
   elapsed: 0,
   lastTimestamp: 0,
@@ -88,6 +91,9 @@ function updateHud() {
   scoreEl.textContent = String(state.score);
   timeEl.textContent = String(Math.ceil(state.timeLeft));
   comboEl.textContent = `x${state.combo}`;
+  const pct = Math.round(state.momentum);
+  momentumValueEl.textContent = `${pct}%`;
+  momentumFillEl.style.width = `${pct}%`;
 }
 
 function spawnTarget() {
@@ -122,6 +128,7 @@ function spawnBurst(x, y, color) {
 function startGame() {
   state.score = 0;
   state.combo = 1;
+  state.momentum = 0;
   state.timeLeft = ROUND_DURATION;
   player.x = state.width / 2;
   player.y = state.height / 2;
@@ -193,6 +200,12 @@ function update(dt) {
   player.x = clamp(player.x, player.radius, state.width - player.radius);
   player.y = clamp(player.y, player.radius, state.height - player.radius);
 
+  // Slowly decay momentum when idle; reset combo if empty
+  state.momentum = Math.max(0, state.momentum - dt * 11);
+  if (state.momentum <= 0 && state.combo > 1) {
+    state.combo = 1;
+  }
+
   // Target updates & collision detection
   for (let i = targets.length - 1; i >= 0; i--) {
     const t = targets[i];
@@ -200,8 +213,9 @@ function update(dt) {
     const dist = Math.hypot(player.x - t.x, player.y - t.y);
     if (dist < player.radius + t.radius) {
       state.score += t.value * state.combo;
-      state.combo = Math.min(8, state.combo + 1);
-      spawnBurst(t.x, t.y, t.value > 10 ? "#f59e0b" : "#38bdf8");
+      state.momentum = Math.min(100, state.momentum + (t.value > 10 ? 28 : 18));
+      state.combo = Math.min(8, 1 + Math.floor(state.momentum / 14));
+      spawnBurst(t.x, t.y, t.value > 10 ? "#4fd1c5" : "#f0cf85");
       targets.splice(i, 1);
       spawnTarget();
     }
@@ -211,43 +225,101 @@ function update(dt) {
 }
 
 // Rendering
+function drawGear(x, y, radius, teeth, rotation, strokeColor, fillColor) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rotation);
+  ctx.beginPath();
+  const outer = radius;
+  const inner = radius * 0.84;
+  const step = (Math.PI * 2) / teeth;
+
+  for (let i = 0; i < teeth; i++) {
+    const a = i * step;
+    ctx.lineTo(Math.cos(a) * inner, Math.sin(a) * inner);
+    ctx.lineTo(Math.cos(a + step * 0.22) * outer, Math.sin(a + step * 0.22) * outer);
+    ctx.lineTo(Math.cos(a + step * 0.58) * outer, Math.sin(a + step * 0.58) * outer);
+    ctx.lineTo(Math.cos(a + step * 0.8) * inner, Math.sin(a + step * 0.8) * inner);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fillColor;
+  ctx.fill();
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.42, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawBackgroundChronograph() {
   const cx = state.width / 2;
   const cy = state.height / 2;
   const maxR = Math.min(state.width, state.height) * 0.42;
+  const speedBoost = 1 + (state.momentum / 100) * 1.4;
+
+  // Decorative rotating corner gears
+  drawGear(cx - maxR * 0.95, cy - maxR * 0.55, maxR * 0.28, 12, state.elapsed * 0.22 * speedBoost, "rgba(201, 151, 66, 0.25)", "rgba(58, 39, 22, 0.22)");
+  drawGear(cx + maxR * 0.95, cy + maxR * 0.5, maxR * 0.34, 14, -state.elapsed * 0.18 * speedBoost, "rgba(184, 106, 59, 0.25)", "rgba(48, 31, 19, 0.22)");
 
   ctx.save();
   ctx.translate(cx, cy);
 
-  // Subtle concentric rings
-  ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
-  ctx.lineWidth = 1;
+  // Subtle concentric brass rings
+  ctx.strokeStyle = "rgba(201, 151, 66, 0.14)";
+  ctx.lineWidth = 1.25;
   for (let i = 1; i <= 3; i++) {
     ctx.beginPath();
     ctx.arc(0, 0, (maxR * i) / 3, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  // Rotating kinetic arcs
+  // Chronograph tick marks (60 ticks)
+  for (let i = 0; i < 60; i++) {
+    const angle = (Math.PI * 2 * i) / 60;
+    const isMajor = i % 5 === 0;
+    const r1 = maxR * (isMajor ? 0.91 : 0.95);
+    const r2 = maxR;
+    ctx.strokeStyle = isMajor ? "rgba(240, 207, 133, 0.32)" : "rgba(201, 151, 66, 0.16)";
+    ctx.lineWidth = isMajor ? 2 : 1;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(angle) * r1, Math.sin(angle) * r1);
+    ctx.lineTo(Math.cos(angle) * r2, Math.sin(angle) * r2);
+    ctx.stroke();
+  }
+
+  // Rotating escapement arcs
   ctx.lineCap = "round";
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.28)";
-  const angle1 = state.elapsed * 0.45;
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = "rgba(240, 207, 133, 0.38)";
+  const angle1 = state.elapsed * 0.42 * speedBoost;
   ctx.beginPath();
   ctx.arc(0, 0, maxR * 0.85, angle1, angle1 + Math.PI * 0.55);
   ctx.stroke();
 
-  ctx.strokeStyle = "rgba(245, 158, 11, 0.22)";
-  const angle2 = -state.elapsed * 0.3;
+  ctx.strokeStyle = "rgba(79, 209, 197, 0.28)";
+  const angle2 = -state.elapsed * 0.28 * speedBoost;
   ctx.beginPath();
-  ctx.arc(0, 0, maxR * 0.6, angle2, angle2 + Math.PI * 0.4);
+  ctx.arc(0, 0, maxR * 0.62, angle2, angle2 + Math.PI * 0.42);
   ctx.stroke();
 
   ctx.restore();
 }
 
 function render() {
-  ctx.fillStyle = "#0b0f17";
+  const bgGrad = ctx.createRadialGradient(
+    state.width / 2,
+    state.height / 2,
+    40,
+    state.width / 2,
+    state.height / 2,
+    Math.max(state.width, state.height) * 0.7
+  );
+  bgGrad.addColorStop(0, "#231a12");
+  bgGrad.addColorStop(1, "#0f0b08");
+  ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, state.width, state.height);
 
   drawBackgroundChronograph();
@@ -271,7 +343,7 @@ function render() {
   for (const t of targets) {
     const pulseOffset = Math.sin(t.pulse) * 3;
     const isBonus = t.value > 10;
-    const color = isBonus ? "#f59e0b" : "#38bdf8";
+    const color = isBonus ? "#4fd1c5" : "#f0cf85";
 
     ctx.strokeStyle = color;
     ctx.lineWidth = 2.5;
@@ -279,24 +351,24 @@ function render() {
     ctx.arc(t.x, t.y, t.radius + pulseOffset, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.fillStyle = isBonus ? "rgba(245, 158, 11, 0.22)" : "rgba(56, 189, 248, 0.22)";
+    ctx.fillStyle = isBonus ? "rgba(79, 209, 197, 0.22)" : "rgba(201, 151, 66, 0.24)";
     ctx.beginPath();
     ctx.arc(t.x, t.y, t.radius * 0.55, 0, Math.PI * 2);
     ctx.fill();
   }
 
   // Player orb
-  ctx.fillStyle = "rgba(56, 189, 248, 0.2)";
+  ctx.fillStyle = "rgba(201, 151, 66, 0.24)";
   ctx.beginPath();
   ctx.arc(player.x, player.y, player.radius + 7, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = "#f8fafc";
+  ctx.fillStyle = "#f3e6cf";
   ctx.beginPath();
   ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = "#38bdf8";
+  ctx.strokeStyle = "#c99742";
   ctx.lineWidth = 3;
   ctx.stroke();
 }
