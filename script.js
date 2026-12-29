@@ -12,6 +12,8 @@ const scoreEl = document.getElementById("scoreValue");
 const timeEl = document.getElementById("timeValue");
 const comboEl = document.getElementById("comboValue");
 const relayEl = document.getElementById("relayValue");
+const momentumWidgetEl = document.getElementById("momentumWidget");
+const momentumStatusEl = document.getElementById("momentumStatus");
 const momentumValueEl = document.getElementById("momentumValue");
 const momentumFillEl = document.getElementById("momentumFill");
 const finalScoreEl = document.getElementById("finalScoreValue");
@@ -41,7 +43,8 @@ const state = {
   height: window.innerHeight,
   score: 0,
   combo: 1,
-  momentum: 0, // 0 to 100
+  momentum: 60, // 0 to 100
+  momentumState: "idle", // "idle" | "overdrive" | "warning" | "recovering"
   timeLeft: ROUND_DURATION,
   elapsed: 0,
   lastTimestamp: 0,
@@ -248,6 +251,20 @@ function updateHud() {
   const pct = Math.round(state.momentum);
   momentumValueEl.textContent = `${pct}%`;
   momentumFillEl.style.width = `${pct}%`;
+
+  momentumWidgetEl.classList.remove("warning", "recovering", "overdrive");
+  if (state.momentumState === "warning") {
+    momentumWidgetEl.classList.add("warning");
+    momentumStatusEl.textContent = "LOW";
+  } else if (state.momentumState === "recovering") {
+    momentumWidgetEl.classList.add("recovering");
+    momentumStatusEl.textContent = "RECOVERING";
+  } else if (state.momentumState === "overdrive") {
+    momentumWidgetEl.classList.add("overdrive");
+    momentumStatusEl.textContent = "DRAINING";
+  } else {
+    momentumStatusEl.textContent = "";
+  }
 }
 
 function endLevel(won) {
@@ -309,7 +326,8 @@ function startGame() {
   ensureAudio();
   state.score = 0;
   state.combo = 1;
-  state.momentum = 0;
+  state.momentum = 60;
+  state.momentumState = "idle";
   state.timeLeft = ROUND_DURATION;
   state.relaySyncs = 0;
   state.beatTimer = 0;
@@ -405,15 +423,50 @@ function update(dt) {
   if (keys.has("ArrowLeft") || keys.has("KeyA")) dx -= 1;
   if (keys.has("ArrowRight") || keys.has("KeyD")) dx += 1;
 
+  // Momentum consumption (Shift sprint / frozen split hand) & regeneration
+  const isBoosting = (keys.has("ShiftLeft") || keys.has("ShiftRight")) && state.momentum > 1;
+  const speedMultiplier = isBoosting ? 1.45 : 1;
+
   if (dx !== 0 || dy !== 0) {
     pointer.active = false;
     const len = Math.hypot(dx, dy);
-    player.x += (dx / len) * player.speed * dt;
-    player.y += (dy / len) * player.speed * dt;
+    player.x += (dx / len) * player.speed * speedMultiplier * dt;
+    player.y += (dy / len) * player.speed * speedMultiplier * dt;
   } else if (pointer.active) {
-    const lerp = Math.min(1, dt * 12);
+    const lerp = Math.min(1, dt * (isBoosting ? 16 : 12));
     player.x += (pointer.x - player.x) * lerp;
     player.y += (pointer.y - player.y) * lerp;
+  }
+
+  let consuming = false;
+  if (isBoosting) {
+    state.momentum = Math.max(0, state.momentum - dt * 22);
+    consuming = true;
+  }
+  if (chrono.splitFrozen) {
+    state.momentum = Math.max(0, state.momentum - dt * 6);
+    consuming = true;
+    if (state.momentum <= 0) {
+      // Auto-release split hand when momentum is depleted
+      chrono.splitFrozen = false;
+      chrono.splitHand = chrono.primaryHand;
+      spawnFloatingText(state.width / 2, state.height / 2 - 40, "MOMENTUM DEPLETED", "#ff8a8a");
+    }
+  }
+
+  if (!consuming) {
+    // Regenerate momentum steadily when not draining it
+    state.momentum = Math.min(100, state.momentum + dt * 8);
+  }
+
+  if (state.momentum <= 25) {
+    state.momentumState = "warning";
+  } else if (consuming) {
+    state.momentumState = "overdrive";
+  } else if (state.momentum < 99) {
+    state.momentumState = "recovering";
+  } else {
+    state.momentumState = "idle";
   }
 
   player.x = clamp(player.x, player.radius, state.width - player.radius);
