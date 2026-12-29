@@ -11,9 +11,13 @@ const howToPanel = document.getElementById("howToPanel");
 const scoreEl = document.getElementById("scoreValue");
 const timeEl = document.getElementById("timeValue");
 const comboEl = document.getElementById("comboValue");
+const relayEl = document.getElementById("relayValue");
 const momentumValueEl = document.getElementById("momentumValue");
 const momentumFillEl = document.getElementById("momentumFill");
 const finalScoreEl = document.getElementById("finalScoreValue");
+const resultEyebrowEl = document.getElementById("resultEyebrow");
+const resultTitleEl = document.getElementById("resultTitle");
+const resultMessageEl = document.getElementById("resultMessage");
 
 const playBtn = document.getElementById("playBtn");
 const howToBtn = document.getElementById("howToBtn");
@@ -27,6 +31,10 @@ const overMenuBtn = document.getElementById("overMenuBtn");
 
 // Game state
 const ROUND_DURATION = 60;
+const LEVEL_1_GOAL = 5;
+const MASTER_BPM = 100;
+const BEAT_INTERVAL = 60 / MASTER_BPM;
+
 const state = {
   mode: "menu", // "menu" | "playing" | "paused" | "gameover"
   width: window.innerWidth,
@@ -37,6 +45,16 @@ const state = {
   timeLeft: ROUND_DURATION,
   elapsed: 0,
   lastTimestamp: 0,
+  relaySyncs: 0,
+  beatTimer: 0,
+  beatPulse: 0,
+  syncFlash: 0,
+};
+
+// First Relay node on the chronograph dial
+const relay = {
+  angle: 0,
+  radius: 22,
 };
 
 const player = {
@@ -100,9 +118,29 @@ function updateHud() {
   scoreEl.textContent = String(state.score);
   timeEl.textContent = String(Math.ceil(state.timeLeft));
   comboEl.textContent = `x${state.combo}`;
+  relayEl.textContent = `${state.relaySyncs}/${LEVEL_1_GOAL}`;
   const pct = Math.round(state.momentum);
   momentumValueEl.textContent = `${pct}%`;
   momentumFillEl.style.width = `${pct}%`;
+}
+
+function endLevel(won) {
+  finalScoreEl.textContent = String(state.score);
+  if (won) {
+    resultEyebrowEl.textContent = "Level 1 Complete";
+    resultTitleEl.textContent = "Relay Synchronized";
+    resultMessageEl.textContent = "Master beat locked in across all 5 relay pulses.";
+  } else {
+    resultEyebrowEl.textContent = "Chronograph Expired";
+    resultTitleEl.textContent = "Level 1 Failed";
+    resultMessageEl.textContent = `Only ${state.relaySyncs}/${LEVEL_1_GOAL} relay pulses synchronized in time.`;
+  }
+  updateHud();
+  showScreen("gameover");
+}
+
+function moveRelay() {
+  relay.angle = Math.random() * Math.PI * 2;
 }
 
 function spawnTarget() {
@@ -139,6 +177,11 @@ function startGame() {
   state.combo = 1;
   state.momentum = 0;
   state.timeLeft = ROUND_DURATION;
+  state.relaySyncs = 0;
+  state.beatTimer = 0;
+  state.beatPulse = 1;
+  state.syncFlash = 0;
+  moveRelay();
   chrono.crankAngle = -Math.PI / 2;
   chrono.crankVelocity = 0;
   chrono.primaryHand = -Math.PI / 2;
@@ -191,15 +234,22 @@ function update(dt) {
     return;
   }
 
-  // Countdown timer
+  // Countdown timer (Lose Condition)
   state.timeLeft -= dt;
   if (state.timeLeft <= 0) {
     state.timeLeft = 0;
-    finalScoreEl.textContent = String(state.score);
-    updateHud();
-    showScreen("gameover");
+    endLevel(false);
     return;
   }
+
+  // Master Beat synchronization clock
+  state.beatTimer += dt;
+  if (state.beatTimer >= BEAT_INTERVAL) {
+    state.beatTimer -= BEAT_INTERVAL;
+    state.beatPulse = 1;
+  }
+  state.beatPulse = Math.max(0, state.beatPulse - dt * 2.4);
+  state.syncFlash = Math.max(0, state.syncFlash - dt * 2.5);
 
   // Keyboard movement
   let dx = 0;
@@ -252,6 +302,28 @@ function update(dt) {
   state.momentum = Math.max(0, state.momentum - dt * 11);
   if (state.momentum <= 0 && state.combo > 1) {
     state.combo = 1;
+  }
+
+  // First Relay collision & Master Beat sync check
+  const maxR = Math.min(state.width, state.height) * 0.42;
+  const rx = state.width / 2 + Math.cos(relay.angle) * (maxR * 0.72);
+  const ry = state.height / 2 + Math.sin(relay.angle) * (maxR * 0.72);
+  const distToRelay = Math.hypot(player.x - rx, player.y - ry);
+  if (distToRelay < player.radius + relay.radius) {
+    const onBeat = state.beatPulse > 0.25;
+    state.relaySyncs += 1;
+    state.score += (onBeat ? 150 : 75) * state.combo;
+    state.momentum = Math.min(100, state.momentum + (onBeat ? 30 : 18));
+    state.combo = Math.min(8, state.combo + 1);
+    state.syncFlash = 1;
+    spawnBurst(rx, ry, onBeat ? "#4fd1c5" : "#f0cf85");
+
+    // Level 1 Win Condition
+    if (state.relaySyncs >= LEVEL_1_GOAL) {
+      endLevel(true);
+      return;
+    }
+    moveRelay();
   }
 
   // Target updates & collision detection
@@ -314,6 +386,23 @@ function drawBackgroundChronograph() {
 
   ctx.save();
   ctx.translate(cx, cy);
+
+  // Master Beat pulse ring on the dial
+  if (state.beatPulse > 0.01) {
+    ctx.strokeStyle = `rgba(79, 209, 197, ${state.beatPulse * 0.45})`;
+    ctx.lineWidth = 2 + state.beatPulse * 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, maxR * (0.28 + (1 - state.beatPulse) * 0.62), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Subtle sync flash when a relay is locked
+  if (state.syncFlash > 0.01) {
+    ctx.fillStyle = `rgba(79, 209, 197, ${state.syncFlash * 0.14})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, maxR, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // Subtle concentric brass rings
   ctx.strokeStyle = "rgba(201, 151, 66, 0.14)";
@@ -441,6 +530,29 @@ function render() {
   if (state.mode === "menu") {
     return;
   }
+
+  // Draw First Relay node on the chronograph ring
+  const maxR = Math.min(state.width, state.height) * 0.42;
+  const rx = state.width / 2 + Math.cos(relay.angle) * (maxR * 0.72);
+  const ry = state.height / 2 + Math.sin(relay.angle) * (maxR * 0.72);
+  const beatGlow = state.beatPulse * 8;
+
+  ctx.strokeStyle = "#4fd1c5";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(rx, ry, relay.radius + beatGlow, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = "rgba(79, 209, 197, 0.22)";
+  ctx.beginPath();
+  ctx.arc(rx, ry, relay.radius * 0.7, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#f3e6cf";
+  ctx.font = "bold 11px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("R1", rx, ry);
 
   // Targets
   for (const t of targets) {

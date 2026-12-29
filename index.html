@@ -54,6 +54,10 @@
           <span class="stat-label">Combo</span>
           <span id="comboValue" class="stat-value">x1</span>
         </div>
+        <div class="stat brass-gauge">
+          <span class="stat-label">Relay 1</span>
+          <span id="relayValue" class="stat-value">0/5</span>
+        </div>
       </div>
 
       <div class="momentum-widget brass-gauge" aria-label="Momentum Meter">
@@ -90,15 +94,16 @@
       </div>
     </section>
 
-    <!-- Game Over Overlay -->
+    <!-- Game Over / Level Result Overlay -->
     <section id="gameOverScreen" class="screen overlay hidden">
       <div class="menu-card compact brass-panel">
         <span class="rivet rivet-tl" aria-hidden="true"></span>
         <span class="rivet rivet-tr" aria-hidden="true"></span>
         <span class="rivet rivet-bl" aria-hidden="true"></span>
         <span class="rivet rivet-br" aria-hidden="true"></span>
-        <p class="eyebrow">Chronograph Expired</p>
-        <h2 class="overlay-title">Final Reading</h2>
+        <p id="resultEyebrow" class="eyebrow">Chronograph Expired</p>
+        <h2 id="resultTitle" class="overlay-title">Level 1 Failed</h2>
+        <p id="resultMessage" class="subtitle">Relay 1 lost master beat synchronization.</p>
         <p id="finalScoreValue" class="final-score">0</p>
         <div class="menu-actions">
           <button id="playAgainBtn" class="btn btn-primary" type="button">Wind Again</button>
