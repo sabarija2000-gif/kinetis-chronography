@@ -11,6 +11,7 @@ const howToPanel = document.getElementById("howToPanel");
 const scoreEl = document.getElementById("scoreValue");
 const timeEl = document.getElementById("timeValue");
 const comboEl = document.getElementById("comboValue");
+const relayLabelEl = document.getElementById("relayLabel");
 const relayEl = document.getElementById("relayValue");
 const momentumWidgetEl = document.getElementById("momentumWidget");
 const momentumStatusEl = document.getElementById("momentumStatus");
@@ -20,6 +21,7 @@ const finalScoreEl = document.getElementById("finalScoreValue");
 const resultEyebrowEl = document.getElementById("resultEyebrow");
 const resultTitleEl = document.getElementById("resultTitle");
 const resultMessageEl = document.getElementById("resultMessage");
+const nextLevelBtn = document.getElementById("nextLevelBtn");
 
 const playBtn = document.getElementById("playBtn");
 const howToBtn = document.getElementById("howToBtn");
@@ -31,11 +33,28 @@ const pauseMenuBtn = document.getElementById("pauseMenuBtn");
 const playAgainBtn = document.getElementById("playAgainBtn");
 const overMenuBtn = document.getElementById("overMenuBtn");
 
-// Game state
-const ROUND_DURATION = 60;
-const RELAY_GOAL_TOTAL = 6;
-const MASTER_BPM = 100;
-const BEAT_INTERVAL = 60 / MASTER_BPM;
+// Level configurations
+const LEVELS = {
+  1: {
+    duration: 60,
+    bpm: 100,
+    goalPerRelay: 2,
+    totalGoal: 6,
+    speedScale: 1,
+    patternScale: 1,
+  },
+  2: {
+    duration: 55,
+    bpm: 120,
+    goalPerRelay: 3,
+    totalGoal: 9,
+    speedScale: 1.45,
+    patternScale: 0.82,
+  },
+};
+
+let currentLevel = 1;
+let beatInterval = 60 / LEVELS[1].bpm;
 
 const state = {
   mode: "menu", // "menu" | "playing" | "paused" | "gameover"
@@ -45,7 +64,7 @@ const state = {
   combo: 1,
   momentum: 60, // 0 to 100
   momentumState: "idle", // "idle" | "overdrive" | "warning" | "recovering"
-  timeLeft: ROUND_DURATION,
+  timeLeft: LEVELS[1].duration,
   elapsed: 0,
   lastTimestamp: 0,
   relaySyncs: 0,
@@ -191,7 +210,7 @@ function playEndSound(won) {
 
 // Compute timing window against the master beat
 function getTimingWindow() {
-  const distToBeat = Math.min(state.beatTimer, BEAT_INTERVAL - state.beatTimer);
+  const distToBeat = Math.min(state.beatTimer, beatInterval - state.beatTimer);
   if (distToBeat <= 0.08) {
     return { label: "PERFECT", multiplier: 2.0, momentum: 32, color: "#4fd1c5" };
   }
@@ -244,10 +263,12 @@ function showScreen(mode) {
 }
 
 function updateHud() {
+  const cfg = LEVELS[currentLevel];
   scoreEl.textContent = String(state.score);
   timeEl.textContent = String(Math.ceil(state.timeLeft));
   comboEl.textContent = `x${state.combo}`;
-  relayEl.textContent = `${state.relaySyncs}/${RELAY_GOAL_TOTAL}`;
+  relayLabelEl.textContent = `L${currentLevel} Relays`;
+  relayEl.textContent = `${state.relaySyncs}/${cfg.totalGoal}`;
   const pct = Math.round(state.momentum);
   momentumValueEl.textContent = `${pct}%`;
   momentumFillEl.style.width = `${pct}%`;
@@ -268,28 +289,49 @@ function updateHud() {
 }
 
 function endLevel(won) {
+  const cfg = LEVELS[currentLevel];
   playEndSound(won);
   finalScoreEl.textContent = String(state.score);
   if (won) {
-    resultEyebrowEl.textContent = "All Relays Locked";
-    resultTitleEl.textContent = "Level 1 Complete";
-    resultMessageEl.textContent = "All three relay mechanisms synchronized to the master beat.";
+    if (currentLevel === 1) {
+      resultEyebrowEl.textContent = "Level 1 Complete";
+      resultTitleEl.textContent = "Relays Synchronized";
+      resultMessageEl.textContent = "Ready for Level 2: Grand Escapement (120 BPM, 9 syncs).";
+      nextLevelBtn.classList.remove("hidden");
+    } else {
+      resultEyebrowEl.textContent = "Chronograph Mastered";
+      resultTitleEl.textContent = "Level 2 Complete!";
+      resultMessageEl.textContent = "You conquered all relay challenges across both levels.";
+      nextLevelBtn.classList.add("hidden");
+    }
   } else {
     resultEyebrowEl.textContent = "Chronograph Expired";
-    resultTitleEl.textContent = "Level 1 Failed";
-    resultMessageEl.textContent = `Only ${state.relaySyncs}/${RELAY_GOAL_TOTAL} relay pulses synchronized in time.`;
+    resultTitleEl.textContent = `Level ${currentLevel} Failed`;
+    resultMessageEl.textContent = `Only ${state.relaySyncs}/${cfg.totalGoal} relay pulses synchronized in time.`;
+    nextLevelBtn.classList.add("hidden");
   }
   updateHud();
   showScreen("gameover");
 }
 
 function resetRelays() {
+  const cfg = LEVELS[currentLevel];
+  const baseSpeeds = [0.35, -0.48, 0.62];
+  const basePatterns = [
+    [0.6],
+    [0.45, 0.9],
+    [0.35, 0.35, 0.7],
+  ];
+
   relays.forEach((r, idx) => {
     r.angle = -Math.PI / 2 + (idx * Math.PI * 2) / relays.length;
+    r.orbitSpeed = baseSpeeds[idx] * cfg.speedScale;
+    r.pattern = basePatterns[idx].map((step) => step * cfg.patternScale);
     r.stepIndex = 0;
     r.timer = 0;
     r.pulse = 1;
     r.syncs = 0;
+    r.goal = cfg.goalPerRelay;
   });
 }
 
@@ -322,13 +364,16 @@ function spawnBurst(x, y, color) {
   }
 }
 
-function startGame() {
+function startGame(level = currentLevel) {
   ensureAudio();
-  state.score = 0;
+  currentLevel = level;
+  const cfg = LEVELS[currentLevel];
+  beatInterval = 60 / cfg.bpm;
+  state.score = level === 1 ? 0 : state.score;
   state.combo = 1;
   state.momentum = 60;
   state.momentumState = "idle";
-  state.timeLeft = ROUND_DURATION;
+  state.timeLeft = cfg.duration;
   state.relaySyncs = 0;
   state.beatTimer = 0;
   state.beatPulse = 1;
@@ -407,8 +452,8 @@ function update(dt) {
 
   // Master Beat synchronization clock
   state.beatTimer += dt;
-  if (state.beatTimer >= BEAT_INTERVAL) {
-    state.beatTimer -= BEAT_INTERVAL;
+  if (state.beatTimer >= beatInterval) {
+    state.beatTimer -= beatInterval;
     state.beatPulse = 1;
     playBeatTick();
   }
@@ -544,8 +589,8 @@ function update(dt) {
       // Jump relay along its ring after a successful sync
       r.angle += Math.PI * 0.85;
 
-      // Level 1 Win Condition
-      if (state.relaySyncs >= RELAY_GOAL_TOTAL) {
+      // Level Win Condition
+      if (state.relaySyncs >= LEVELS[currentLevel].totalGoal) {
         endLevel(true);
         return;
       }
@@ -908,9 +953,10 @@ canvas.addEventListener(
   { passive: true }
 );
 
-playBtn.addEventListener("click", startGame);
-playAgainBtn.addEventListener("click", startGame);
-restartBtn.addEventListener("click", startGame);
+playBtn.addEventListener("click", () => startGame(1));
+nextLevelBtn.addEventListener("click", () => startGame(2));
+playAgainBtn.addEventListener("click", () => startGame(currentLevel));
+restartBtn.addEventListener("click", () => startGame(currentLevel));
 pauseBtn.addEventListener("click", togglePause);
 resumeBtn.addEventListener("click", togglePause);
 
