@@ -125,6 +125,89 @@ const pointer = {
 
 let targets = [];
 let particles = [];
+let floatingTexts = [];
+
+// Web Audio API synthesizer (no external assets required)
+let audioCtx = null;
+
+function ensureAudio() {
+  if (!audioCtx) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      audioCtx = new AudioCtx();
+    }
+  }
+  if (audioCtx && audioCtx.state === "suspended") {
+    audioCtx.resume().catch(() => {});
+  }
+}
+
+function playTone(freq, duration, type = "sine", gainLevel = 0.08, endFreq = null) {
+  if (!audioCtx) return;
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+  if (endFreq !== null) {
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
+  }
+  gain.gain.setValueAtTime(gainLevel, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + duration);
+}
+
+function playBeatTick() {
+  playTone(520, 0.045, "triangle", 0.03, 240);
+}
+
+function playTimingFeedback(rating) {
+  if (rating === "PERFECT") {
+    playTone(880, 0.16, "sine", 0.09, 1320);
+    playTone(660, 0.22, "triangle", 0.05);
+  } else if (rating === "GOOD") {
+    playTone(620, 0.12, "triangle", 0.07, 740);
+  } else {
+    playTone(190, 0.11, "sawtooth", 0.045, 130);
+  }
+}
+
+function playEndSound(won) {
+  if (won) {
+    playTone(523.25, 0.18, "triangle", 0.07);
+    setTimeout(() => playTone(659.25, 0.18, "triangle", 0.07), 110);
+    setTimeout(() => playTone(783.99, 0.3, "sine", 0.08), 220);
+  } else {
+    playTone(280, 0.25, "sawtooth", 0.05, 150);
+    setTimeout(() => playTone(200, 0.35, "sawtooth", 0.05, 110), 180);
+  }
+}
+
+// Compute timing window against the master beat
+function getTimingWindow() {
+  const distToBeat = Math.min(state.beatTimer, BEAT_INTERVAL - state.beatTimer);
+  if (distToBeat <= 0.08) {
+    return { label: "PERFECT", multiplier: 2.0, momentum: 32, color: "#4fd1c5" };
+  }
+  if (distToBeat <= 0.16) {
+    return { label: "GOOD", multiplier: 1.3, momentum: 20, color: "#f0cf85" };
+  }
+  return { label: "OFF-BEAT", multiplier: 0.7, momentum: 8, color: "#e07a3f" };
+}
+
+function spawnFloatingText(x, y, text, color) {
+  floatingTexts.push({
+    x,
+    y,
+    text,
+    color,
+    life: 0.85,
+    maxLife: 0.85,
+  });
+}
 
 // Canvas sizing with device pixel ratio
 function resizeCanvas() {
@@ -168,6 +251,7 @@ function updateHud() {
 }
 
 function endLevel(won) {
+  playEndSound(won);
   finalScoreEl.textContent = String(state.score);
   if (won) {
     resultEyebrowEl.textContent = "All Relays Locked";
@@ -222,6 +306,7 @@ function spawnBurst(x, y, color) {
 }
 
 function startGame() {
+  ensureAudio();
   state.score = 0;
   state.combo = 1;
   state.momentum = 0;
@@ -240,6 +325,7 @@ function startGame() {
   player.y = state.height / 2;
   targets = [];
   particles = [];
+  floatingTexts = [];
   for (let i = 0; i < 4; i++) {
     spawnTarget();
   }
@@ -279,6 +365,16 @@ function update(dt) {
     }
   }
 
+  // Update floating timing text
+  for (let i = floatingTexts.length - 1; i >= 0; i--) {
+    const ft = floatingTexts[i];
+    ft.y -= 42 * dt;
+    ft.life -= dt;
+    if (ft.life <= 0) {
+      floatingTexts.splice(i, 1);
+    }
+  }
+
   if (state.mode !== "playing") {
     return;
   }
@@ -296,6 +392,7 @@ function update(dt) {
   if (state.beatTimer >= BEAT_INTERVAL) {
     state.beatTimer -= BEAT_INTERVAL;
     state.beatPulse = 1;
+    playBeatTick();
   }
   state.beatPulse = Math.max(0, state.beatPulse - dt * 2.4);
   state.syncFlash = Math.max(0, state.syncFlash - dt * 2.5);
@@ -380,14 +477,16 @@ function update(dt) {
     const distToRelay = Math.hypot(player.x - rx, player.y - ry);
 
     if (distToRelay < player.radius + r.radius) {
-      const onBeat = r.pulse > 0.28 || state.beatPulse > 0.28;
+      const timing = getTimingWindow();
       r.syncs += 1;
       state.relaySyncs += 1;
-      state.score += (onBeat ? 150 : 75) * state.combo;
-      state.momentum = Math.min(100, state.momentum + (onBeat ? 26 : 16));
+      state.score += Math.round(100 * timing.multiplier) * state.combo;
+      state.momentum = Math.min(100, state.momentum + timing.momentum);
       state.combo = Math.min(8, state.combo + 1);
       state.syncFlash = 1;
-      spawnBurst(rx, ry, r.color);
+      spawnBurst(rx, ry, timing.color);
+      spawnFloatingText(rx, ry - 26, `${timing.label}!`, timing.color);
+      playTimingFeedback(timing.label);
 
       // Jump relay along its ring after a successful sync
       r.angle += Math.PI * 0.85;
@@ -676,6 +775,17 @@ function render() {
   ctx.strokeStyle = "#c99742";
   ctx.lineWidth = 3;
   ctx.stroke();
+
+  // Floating timing window feedback (PERFECT / GOOD / OFF-BEAT)
+  ctx.font = "bold 14px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const ft of floatingTexts) {
+    ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
+    ctx.fillStyle = ft.color;
+    ctx.fillText(ft.text, ft.x, ft.y);
+  }
+  ctx.globalAlpha = 1;
 }
 
 function gameLoop(timestamp) {
